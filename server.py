@@ -28,5 +28,19 @@ def export_step(path: str) -> str:
     cq.exporters.export(model, path)
     return f"Exported to {path}"
 
+@mcp.tool()
+def get_info() -> str:
+    """Report bounding box, volume and B-Rep counts of the current part."""
+    if model is None:
+        return "No part yet. Call create_box first."
+    shape = model.val()
+    bb = shape.BoundingBox()
+    return (
+        f"Bounding box: {bb.xlen:.1f} x {bb.ylen:.1f} x {bb.zlen:.1f} mm; "
+        f"volume: {shape.Volume():.1f} mm^3; "
+        f"faces: {len(shape.Faces())}, edges: {len(shape.Edges())}, "
+        f"vertices: {len(shape.Vertices())}"
+    )
+
 if __name__ == "__main__":
     mcp.run()

@@ -16,6 +16,7 @@ All dimensions are in millimetres. The server holds one part at a time.
 | `add_chamfer(distance)` | Bevels the 4 outer vertical corners at 45°. |
 | `undo()` | Steps back one change. Rejected operations are not recorded. |
 | `reset()` | Discards the part and the undo history. |
+| `render_preview(view="all", path=None)` | Renders a shaded PNG of the part and returns it as an image, so Claude can see it. `view` is `all` (a 2 × 2 sheet) or one of `iso`, `top`, `front`, `right`. Saved to `previews/<view>.png` unless `path` is given. |
 | `get_info()` | Reports bounding box, volume and face/edge/vertex counts. |
 | `export_step(path)` | Writes the part to a STEP file. |
 
@@ -30,6 +31,15 @@ builds a hole's wall from one cylindrical face whose ends meet along a line), so
 the result is filtered to edges lying on both an X and a Y extreme of the
 bounding box. Only the 4 outer corners pass. If there aren't exactly 4 (for
 example, the corners are already rounded), the tool refuses.
+
+### How previews are drawn
+
+[render.py](render.py) is a small software renderer (numpy + Pillow): it
+tessellates the part, projects it orthographically, shades it with a z-buffer,
+then draws the part's real edges on top where they aren't hidden. It needs no
+GPU or OpenGL, so it behaves the same everywhere; VTK's offscreen rendering
+crashed in testing, which would take the whole server down. A render takes
+about 1–2 seconds.
 
 ## Setup
 

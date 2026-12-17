@@ -1,8 +1,15 @@
-from mcp.server.fastmcp import FastMCP
+import io
+from pathlib import Path
+
+from mcp.server.fastmcp import FastMCP, Image
 import cadquery as cq
 from OCP.BRepClass import BRepClass_FaceClassifier
 from OCP.gp import gp_Pnt
 from OCP.TopAbs import TopAbs_IN
+
+import render
+
+PREVIEW_DIR = Path(__file__).resolve().parent / "previews"
 
 mcp = FastMCP("cad-agent")
 model = None    # the part currently being built
@@ -178,6 +185,33 @@ def export_step(path: str) -> str:
         return "No part to export."
     cq.exporters.export(model, path)
     return f"Exported to {path}"
+
+
+@mcp.tool()
+def render_preview(view: str = "all", path: str | None = None):
+    """Render a shaded picture of the current part and return it as a PNG.
+
+    view: "all" (a 2 x 2 sheet of iso, top, front and right views),
+          or one of "iso", "top", "front", "right".
+    path: where to save the PNG; defaults to previews/<view>.png in the
+          server folder.
+    """
+    if model is None:
+        return NO_PART
+    if view != "all" and view not in render.VIEWS:
+        return f"Unknown view {view!r}. Use: all, " + ", ".join(render.VIEWS) + "."
+
+    shape = model.val()
+    img = render.render_sheet(shape) if view == "all" else render.render(shape, view)
+
+    out = Path(path) if path else PREVIEW_DIR / f"{view}.png"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    img.save(out)
+
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return [f"Rendered {view} view, saved to {out}",
+            Image(data=buf.getvalue(), format="png")]
 
 
 @mcp.tool()

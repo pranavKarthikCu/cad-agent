@@ -208,3 +208,47 @@ def test_export_step_round_trip(tmp_path):
     assert "Exported" in s.export_step(str(path))
     loaded = cq.importers.importStep(str(path)).val()
     assert loaded.Volume() == pytest.approx(volume(), rel=1e-6)
+
+
+# --- render_preview --------------------------------------------------------
+
+def _pixels(img_content):
+    from io import BytesIO
+    from PIL import Image as PILImage
+    return PILImage.open(BytesIO(img_content.data))
+
+
+def test_render_preview_no_part():
+    assert s.render_preview() == s.NO_PART
+
+
+def test_render_preview_unknown_view():
+    s.create_box(40, 20, 10)
+    assert "Unknown view" in s.render_preview("side")
+
+
+@pytest.mark.parametrize("view, size", [("all", (1200, 900)), ("iso", (800, 600))])
+def test_render_preview_draws_part(tmp_path, view, size):
+    s.create_box(40, 20, 10)
+    s.add_hole(6, x=5)
+    s.add_fillet(2)
+    out = tmp_path / "p.png"
+    text, image = s.render_preview(view, str(out))
+    assert str(out) in text and out.exists()
+    img = _pixels(image).convert("RGB")
+    assert img.size == size
+    # The part covers a good share of the picture (not just background).
+    import numpy as np
+    non_white = int((np.asarray(img) != 255).any(axis=2).sum())
+    assert non_white > 0.15 * size[0] * size[1]
+
+
+def test_render_top_view_shows_through_hole():
+    # Looking straight down, a through-hole shows the white background.
+    s.create_box(40, 20, 10)
+    s.add_hole(6)
+    _, image = s.render_preview("top")
+    img = _pixels(image).convert("RGB")
+    w, h = img.size
+    assert img.getpixel((w // 2, h // 2)) == (255, 255, 255)
+    assert img.getpixel((w // 2 + 100, h // 2)) != (255, 255, 255)

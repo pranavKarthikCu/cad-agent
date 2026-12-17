@@ -12,6 +12,8 @@ All dimensions are in millimetres. The server holds one part at a time.
 |---|---|
 | `create_box(length, width, height)` | Starts a new part: a block centred on the origin. |
 | `add_hole(diameter, x=0, y=0, depth=None)` | Drills a hole into the top face. `x`, `y` offset it from the face centre; leave `depth` out for a through-hole. Rejects holes that would break out of the part's outline, rounded or chamfered corners included. |
+| `add_hole_grid(diameter, rows, cols, x_spacing, y_spacing=None, x=0, y=0, depth=None)` | Drills a grid of identical holes centred at `x`, `y`. Spacing is centre to centre; `y_spacing` defaults to `x_spacing`. Four corner holes on a 60 × 40 plate, 8 mm in: `add_hole_grid(4, 2, 2, 44, 24)`. |
+| `add_hole_circle(diameter, count, circle_diameter, x=0, y=0, start_angle=0, depth=None)` | Drills `count` holes evenly spaced on a bolt circle. `start_angle` is in degrees, counter-clockwise from +X. |
 | `add_fillet(radius)` | Rounds the 4 outer vertical corners. |
 | `add_chamfer(distance)` | Bevels the 4 outer vertical corners at 45°. |
 | `undo()` | Steps back one change. Rejected operations are not recorded. |
@@ -21,7 +23,8 @@ All dimensions are in millimetres. The server holds one part at a time.
 | `export_step(path)` | Writes the part to a STEP file. |
 
 A tool that cannot do what was asked returns a message saying why and leaves the
-part unchanged.
+part unchanged. Hole patterns are checked as a whole before anything is cut, so
+a pattern goes in completely or not at all, and one `undo` removes all of it.
 
 ### How the corner edges are chosen
 

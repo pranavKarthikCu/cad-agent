@@ -252,3 +252,99 @@ def test_render_top_view_shows_through_hole():
     w, h = img.size
     assert img.getpixel((w // 2, h // 2)) == (255, 255, 255)
     assert img.getpixel((w // 2 + 100, h // 2)) != (255, 255, 255)
+
+
+# --- hole patterns ---------------------------------------------------------
+
+PLATE = 60 * 40 * 8  # volume of the 60 x 40 x 8 plate used below
+
+
+def hole_vol(d, h):
+    return math.pi * (d / 2) ** 2 * h
+
+
+def test_grid_corner_holes():
+    s.create_box(60, 40, 8)
+    msg = s.add_hole_grid(4, rows=2, cols=2, x_spacing=44, y_spacing=24)
+    assert "4 holes" in msg
+    assert cylinder_centres() == [(-22, -12), (-22, 12), (22, -12), (22, 12)]
+    assert volume() == pytest.approx(PLATE - 4 * hole_vol(4, 8))
+
+
+def test_grid_offset_and_default_y_spacing():
+    s.create_box(60, 40, 8)
+    s.add_hole_grid(3, rows=2, cols=3, x_spacing=10, x=5, y=-2)
+    assert cylinder_centres() == [
+        (-5, -7), (-5, 3), (5, -7), (5, 3), (15, -7), (15, 3)]
+
+
+def test_grid_blind_holes():
+    s.create_box(60, 40, 8)
+    msg = s.add_hole_grid(4, rows=1, cols=3, x_spacing=15, depth=3)
+    assert "blind hole, depth 3 mm" in msg
+    assert volume() == pytest.approx(PLATE - 3 * hole_vol(4, 3))
+
+
+@pytest.mark.parametrize("kwargs, msg", [
+    (dict(rows=0, cols=2, x_spacing=10), "at least 1"),
+    (dict(rows=2, cols=2, x_spacing=-10), "positive"),
+    (dict(rows=2, cols=2, x_spacing=4), "merge"),
+    (dict(rows=2, cols=2, x_spacing=58), "break out"),
+])
+def test_grid_rejects_bad_input(kwargs, msg):
+    s.create_box(60, 40, 8)
+    assert msg in s.add_hole_grid(4, **kwargs)
+    assert volume() == pytest.approx(PLATE)
+
+
+def test_grid_is_all_or_nothing_and_one_undo_step():
+    s.create_box(60, 40, 8)
+    # The outer column would break out; nothing at all may be drilled.
+    assert "break out" in s.add_hole_grid(4, rows=1, cols=5, x_spacing=14.5)
+    assert volume() == pytest.approx(PLATE)
+    s.add_hole_grid(4, rows=2, cols=2, x_spacing=44, y_spacing=24)
+    s.undo()
+    assert volume() == pytest.approx(PLATE)
+
+
+def test_grid_respects_rounded_corners():
+    s.create_box(60, 40, 8)
+    s.add_fillet(10)
+    # 4 mm holes 2.5 mm in from the corner fit the box but not the rounding.
+    assert "break out" in s.add_hole_grid(4, rows=2, cols=2,
+                                          x_spacing=55, y_spacing=35)
+
+
+def test_bolt_circle():
+    s.create_box(60, 60, 8)
+    msg = s.add_hole_circle(5, count=4, circle_diameter=40)
+    assert "4 holes" in msg
+    assert cylinder_centres() == [(-20, 0), (0, -20), (0, 20), (20, 0)]
+    assert volume() == pytest.approx(60 * 60 * 8 - 4 * hole_vol(5, 8))
+
+
+def test_bolt_circle_start_angle_and_offset():
+    s.create_box(80, 60, 8)
+    s.add_hole_circle(3, count=6, circle_diameter=30, x=10, start_angle=30)
+    expected = sorted(
+        (round(10 + 15 * math.cos(math.radians(30 + 60 * i)), 3),
+         round(15 * math.sin(math.radians(30 + 60 * i)), 3))
+        for i in range(6))
+    assert cylinder_centres() == expected
+
+
+@pytest.mark.parametrize("kwargs, msg", [
+    (dict(count=0, circle_diameter=40), "at least 1"),
+    (dict(count=4, circle_diameter=0), "positive"),
+    (dict(count=12, circle_diameter=18), "merge"),
+    (dict(count=4, circle_diameter=58), "break out"),
+])
+def test_bolt_circle_rejects_bad_input(kwargs, msg):
+    s.create_box(60, 60, 8)
+    assert msg in s.add_hole_circle(5, **kwargs)
+    assert volume() == pytest.approx(60 * 60 * 8)
+
+
+def test_patterns_need_a_part():
+    assert s.add_hole_grid(4, 2, 2, 10) == s.NO_PART
+    assert s.add_hole_circle(4, 4, 20) == s.NO_PART

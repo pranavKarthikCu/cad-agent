@@ -1,0 +1,210 @@
+import math
+import re
+
+import cadquery as cq
+import pytest
+
+import server as s
+
+BOX = 40 * 20 * 10  # volume of the standard 40 x 20 x 10 test block
+
+
+@pytest.fixture(autouse=True)
+def fresh_state():
+    s.reset()
+    yield
+    s.reset()
+
+
+def volume() -> float:
+    return s.model.val().Volume()
+
+
+def faces() -> int:
+    return len(s.model.val().Faces())
+
+
+def cylinder_centres():
+    return sorted(
+        (round(f.Center().x, 3), round(f.Center().y, 3))
+        for f in s.model.faces("%CYLINDER").vals()
+    )
+
+
+def corner_cut(r: float) -> float:
+    """Area removed from one corner by a fillet of radius r."""
+    return r * r - math.pi * r * r / 4
+
+
+# --- create_box / get_info -------------------------------------------------
+
+def test_no_part_messages():
+    assert s.get_info() == s.NO_PART
+    assert s.add_hole(6) == s.NO_PART
+    assert s.add_fillet(2) == s.NO_PART
+    assert s.add_chamfer(2) == s.NO_PART
+    assert s.export_step("x.step") == "No part to export."
+
+
+def test_create_box():
+    s.create_box(40, 20, 10)
+    assert volume() == pytest.approx(BOX)
+    assert faces() == 6
+    assert "40.0 x 20.0 x 10.0" in s.get_info()
+
+
+def test_create_box_rejects_non_positive():
+    assert "positive" in s.create_box(40, 0, 10)
+    assert s.model is None
+
+
+# --- add_hole --------------------------------------------------------------
+
+def test_centred_through_hole():
+    s.create_box(40, 20, 10)
+    s.add_hole(6)
+    assert volume() == pytest.approx(BOX - math.pi * 9 * 10)
+    assert faces() == 7
+    assert cylinder_centres() == [(0, 0)]
+
+
+def test_offset_and_blind_holes():
+    s.create_box(40, 20, 10)
+    assert "through-hole" in s.add_hole(6, x=12, y=-4)
+    assert "blind hole" in s.add_hole(4, x=-12, y=3, depth=5)
+    assert volume() == pytest.approx(BOX - math.pi * 9 * 10 - math.pi * 4 * 5)
+    assert cylinder_centres() == [(-12, 3), (12, -4)]
+
+
+def test_depth_at_least_height_is_through():
+    s.create_box(40, 20, 10)
+    assert "through-hole" in s.add_hole(6, depth=10)
+    assert volume() == pytest.approx(BOX - math.pi * 9 * 10)
+
+
+@pytest.mark.parametrize("kwargs, msg", [
+    (dict(diameter=0), "Diameter must be positive"),
+    (dict(diameter=3, depth=-1), "Depth must be positive"),
+    (dict(diameter=6, x=18), "break out"),
+    (dict(diameter=6, y=-8), "break out"),
+])
+def test_hole_rejects_bad_input(kwargs, msg):
+    s.create_box(40, 20, 10)
+    assert msg in s.add_hole(**kwargs)
+    assert volume() == pytest.approx(BOX)
+
+
+def test_hole_respects_rounded_corner():
+    # This hole is inside the bounding box but outside the rounded corner.
+    s.create_box(40, 20, 10)
+    s.add_fillet(8)
+    before = volume()
+    assert "break out" in s.add_hole(1.5, x=19, y=9)
+    assert volume() == pytest.approx(before)
+    # A hole well inside the rounded outline is still fine.
+    assert "Added" in s.add_hole(3, x=14, y=4)
+
+
+def test_hole_respects_chamfered_corner():
+    s.create_box(40, 20, 10)
+    s.add_chamfer(5)
+    assert "break out" in s.add_hole(1, x=18.5, y=8.5)
+    assert "Added" in s.add_hole(1, x=14, y=4)
+
+
+# --- add_fillet / add_chamfer ---------------------------------------------
+
+def test_fillet_skips_hole_seam():
+    s.create_box(40, 20, 10)
+    s.add_hole(6)
+    # |Z alone also picks the hole's vertical seam edge...
+    assert s.model.edges("|Z").size() == 5
+    # ...but the corner selector keeps only the 4 outer corners.
+    assert s._outer_corner_edges().size() == 4
+    assert "Filleted" in s.add_fillet(3)
+    assert volume() == pytest.approx(BOX - math.pi * 9 * 10 - 4 * corner_cut(3) * 10)
+    assert faces() == 11
+
+
+def test_fillet_with_offset_holes():
+    s.create_box(40, 20, 10)
+    s.add_hole(6, x=12, y=-4)
+    s.add_hole(4, x=-12, y=3, depth=5)
+    assert "Filleted" in s.add_fillet(2)
+
+
+@pytest.mark.parametrize("tool", [s.add_fillet, s.add_chamfer])
+def test_corner_size_validation(tool):
+    s.create_box(40, 20, 10)
+    assert "positive" in tool(0)
+    assert "too large" in tool(10)
+    assert volume() == pytest.approx(BOX)
+
+
+def test_chamfer_volume():
+    s.create_box(40, 20, 10)
+    assert "Chamfered" in s.add_chamfer(2)
+    assert volume() == pytest.approx(BOX - 4 * (2 * 2 / 2) * 10)
+    assert faces() == 10
+
+
+@pytest.mark.parametrize("first, second", [
+    (s.add_fillet, s.add_fillet),
+    (s.add_fillet, s.add_chamfer),
+    (s.add_chamfer, s.add_fillet),
+])
+def test_corners_only_once(first, second):
+    s.create_box(40, 20, 10)
+    first(2)
+    before = volume()
+    assert "found 0" in second(2)
+    assert volume() == pytest.approx(before)
+
+
+# --- undo / reset ----------------------------------------------------------
+
+def test_undo_steps_back():
+    s.create_box(40, 20, 10)
+    s.add_hole(6)
+    s.add_fillet(3)
+    assert "Undone" in s.undo()
+    assert faces() == 7
+    assert "Undone" in s.undo()
+    assert volume() == pytest.approx(BOX)
+    assert "no part" in s.undo()
+    assert s.model is None
+    assert s.undo() == "Nothing to undo."
+
+
+def test_failed_operation_is_not_recorded():
+    s.create_box(40, 20, 10)
+    s.add_hole(6, x=30)  # rejected
+    s.undo()
+    assert s.model is None
+
+
+def test_undo_restores_previous_box():
+    s.create_box(40, 20, 10)
+    s.create_box(10, 10, 10)
+    s.undo()
+    assert volume() == pytest.approx(BOX)
+
+
+def test_reset():
+    s.create_box(40, 20, 10)
+    s.add_hole(6)
+    s.reset()
+    assert s.model is None
+    assert s.undo() == "Nothing to undo."
+
+
+# --- export_step -----------------------------------------------------------
+
+def test_export_step_round_trip(tmp_path):
+    s.create_box(40, 20, 10)
+    s.add_hole(6, x=5)
+    s.add_fillet(2)
+    path = tmp_path / "part.step"
+    assert "Exported" in s.export_step(str(path))
+    loaded = cq.importers.importStep(str(path)).val()
+    assert loaded.Volume() == pytest.approx(volume(), rel=1e-6)

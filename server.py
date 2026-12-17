@@ -21,6 +21,42 @@ def add_hole(diameter: float) -> str:
     return f"Added hole, diameter {diameter} mm"
 
 @mcp.tool()
+def add_fillet(radius: float) -> str:
+    """Round the 4 vertical outer corner edges of the block (mm)."""
+    global model
+    if model is None:
+        return "No part yet. Call create_box first."
+    if radius <= 0:
+        return "Radius must be positive."
+
+    bb = model.val().BoundingBox()
+    if radius >= min(bb.xlen, bb.ylen) / 2:
+        return f"Radius too large: must be < {min(bb.xlen, bb.ylen) / 2:.2f} mm."
+
+    tol = 1e-6
+
+    def is_outer_corner(edge) -> bool:
+        # A vertical edge is an outer corner only if it sits on BOTH an X
+        # extreme and a Y extreme of the bounding box. The hole's seam edge
+        # is also a straight line parallel to Z, but it lies inside the
+        # block (at the hole radius from the centre), so it fails this test.
+        c = edge.Center()
+        on_x = abs(c.x - bb.xmin) < tol or abs(c.x - bb.xmax) < tol
+        on_y = abs(c.y - bb.ymin) < tol or abs(c.y - bb.ymax) < tol
+        return on_x and on_y
+
+    corners = model.edges("|Z").filter(is_outer_corner)
+    n = corners.size()
+    if n != 4:
+        return f"Expected 4 sharp vertical corners, found {n} (already filleted?)."
+
+    try:
+        model = corners.fillet(radius)
+    except Exception as e:
+        return f"Fillet failed: {e}"
+    return f"Filleted 4 vertical corners, radius {radius} mm"
+
+@mcp.tool()
 def export_step(path: str) -> str:
     """Export the current part to a STEP file."""
     if model is None:

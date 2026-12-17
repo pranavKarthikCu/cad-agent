@@ -12,13 +12,44 @@ def create_box(length: float, width: float, height: float) -> str:
     return f"Created box {length}x{width}x{height} mm"
 
 @mcp.tool()
-def add_hole(diameter: float) -> str:
-    """Drill a through-hole in the center of the top face."""
+def add_hole(diameter: float, x: float = 0.0, y: float = 0.0,
+             depth: float | None = None) -> str:
+    """Drill a hole into the top face (mm).
+
+    x, y: offset of the hole centre from the centre of the top face.
+    depth: hole depth from the top face; omit for a through-hole.
+    """
     global model
     if model is None:
         return "No part yet. Call create_box first."
-    model = model.faces(">Z").workplane().hole(diameter)
-    return f"Added hole, diameter {diameter} mm"
+    if diameter <= 0:
+        return "Diameter must be positive."
+    if depth is not None and depth <= 0:
+        return "Depth must be positive (omit it for a through-hole)."
+
+    bb = model.val().BoundingBox()
+    r = diameter / 2
+    cx, cy = (bb.xmin + bb.xmax) / 2, (bb.ymin + bb.ymax) / 2
+    hx, hy = cx + x, cy + y
+    if (hx - r < bb.xmin or hx + r > bb.xmax or
+            hy - r < bb.ymin or hy + r > bb.ymax):
+        return (f"Hole at ({x}, {y}) with diameter {diameter} would break "
+                f"out of the part (top face is {bb.xlen:.1f} x {bb.ylen:.1f} mm).")
+
+    through = depth is None or depth >= bb.zlen
+    try:
+        new = (model.faces(">Z")
+                    .workplane(centerOption="CenterOfBoundBox")
+                    .pushPoints([(x, y)])
+                    .hole(diameter, None if through else depth))
+    except Exception as e:
+        return f"Hole failed: {e}"
+    if not new.val().isValid():
+        return "Hole failed: resulting solid is invalid (overlaps another feature?)."
+    model = new
+
+    kind = "through-hole" if through else f"blind hole, depth {depth} mm"
+    return f"Added {kind}, diameter {diameter} mm at ({x}, {y})"
 
 @mcp.tool()
 def add_fillet(radius: float) -> str:
